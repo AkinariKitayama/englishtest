@@ -8,6 +8,9 @@ const BLANK = /[\[［]([^\]］]+)[\]］]/;
 export const splitBlanks = (en) => en.split(BLANK).map((t, i) => (i % 2 ? t.trim() : t));
 export const hasBlanks = (en) => BLANK.test(en);
 export const isCloze = (item) => item.kind === "idiom" && hasBlanks(item.en);
+// 空欄のない英文(4語以上で . ? ! で終わる)は和訳問題になる
+export const isSentence = (en) => !hasBlanks(en) && /[.?!]["'”’]?$/.test(en.trim()) && en.trim().split(/\s+/).length >= 4;
+export const isTranslation = (item) => item.kind === "idiom" && isSentence(item.en);
 export const plainEn = (item) => (isCloze(item) ? splitBlanks(item.en).join("") : item.en);
 
 export function shuffle(list) {
@@ -32,6 +35,9 @@ export function current(quiz) {
     // 穴埋めは向きの設定によらず、日本語文を見て英文を完成させる
     return { cloze: true, parts: splitBlanks(card.en), question: card.ja, answer: plainEn(card), note: card.note, from: "ja", to: "en" };
   }
+  if (isTranslation(card)) {
+    return { translation: true, question: card.en, answer: card.ja, note: card.note, from: "en", to: "ja" };
+  }
   const [from, to] = quiz.dir === "ja-en" ? ["ja", "en"] : ["en", "ja"];
   return { question: card[from], answer: card[to], note: card.note, from, to };
 }
@@ -39,15 +45,17 @@ export function current(quiz) {
 // 穴埋めのinputは、空欄ごとの答えの配列
 export function answer(quiz, input) {
   if (quiz.phase !== "ask") return;
-  const { cloze, parts, answer: correct, to } = current(quiz);
+  const { cloze, translation, parts, answer: correct, to } = current(quiz);
   const given = [input].flat().map((t) => t.trim());
   const results = cloze
     ? parts.filter((_, i) => i % 2).map((word, i) => isCorrect(given[i] ?? "", word, "en"))
-    : [isCorrect(given[0], correct, to)];
+    : [!translation && isCorrect(given[0], correct, to)];
   const ok = results.every(Boolean);
   if (!ok) quiz.missed.push(quiz.queue[quiz.pos]);
   const before = quiz.streak || 0;
   quiz.last = { input: cloze ? given : given[0], results, ok, before };
+  // 和訳は書き方がいろいろあるので、模範訳と見比べて自分で採点する
+  if (translation && given[0]) quiz.last.selfCheck = true;
   quiz.streak = ok ? before + 1 : 0; // 連続正解数
   quiz.phase = "feedback";
 }
@@ -57,6 +65,7 @@ export function markCorrect(quiz) {
   if (quiz.phase !== "feedback" || quiz.last.ok) return;
   quiz.missed.pop();
   quiz.last.ok = true;
+  quiz.last.selfCheck = false;
   quiz.streak = (quiz.last.before || 0) + 1;
 }
 

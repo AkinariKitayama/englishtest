@@ -85,3 +85,19 @@ test("穴埋めは空欄ごとに判定し、すべて合えば正解", () => {
   }
   assert.equal(Q.isCloze({ kind: "word", en: "a [an]" }), false);
 });
+
+test("和訳は自己採点、無記入は不正解", () => {
+  const items = [{ id: 1, kind: "idiom", en: "You can do anything.", ja: "何でも、できる。" }];
+  const q = Q.createQuiz(items, { dir: "ja-en" });
+  assert.equal(Q.current(q).question, "You can do anything.");
+  Q.answer(q, "できる");
+  assert.ok(q.last.selfCheck);
+  assert.equal(q.missed.length, 1);
+  Q.markCorrect(q);
+  assert.equal(q.missed.length, 0);
+  assert.equal(q.last.selfCheck, false);
+  const blank = Q.createQuiz(items, { dir: "en-ja" });
+  Q.answer(blank, " ");
+  assert.ok(!blank.last.ok && !blank.last.selfCheck);
+  assert.equal(Q.isTranslation({ kind: "idiom", en: "look forward to ~" }), false);
+});

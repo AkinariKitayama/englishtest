@@ -35,6 +35,8 @@ http://localhost:8000 を開く。テストは `node --test tests.mjs`。
 Please [turn] [off] the light. | 電気を消してください。 | turn off A ／ Aを消す
 ```
 
+`[ ]` のない英文（4語以上で `.` `?` `!` で終わる）は和訳問題になり、模範訳と見比べて自分で採点する。
+
 ## 公開（GitHub Pages）
 
 リポジトリの Settings → Pages で、Branchを `main`、フォルダを `/ (root)` にして保存する。

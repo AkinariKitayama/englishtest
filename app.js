@@ -125,7 +125,7 @@ function testView() {
       h("button", { type: "button", onclick: () => { quiz = saved; render(); } }, "続きから")),
     choice("範囲", [["word", "単語"], ["idiom", "熟語"], ["all", "両方"]], settings.kind, set("kind")),
     choice("向き", [["en-ja", "英 → 日"], ["ja-en", "日 → 英"]], settings.dir, set("dir")),
-    pool.some(Q.isCloze) && h("p", { className: "hint" }, "穴埋めの熟語は、向きに関係なく英文の空欄を埋める形で出ます。"),
+    pool.some((x) => Q.isCloze(x) || Q.isTranslation(x)) && h("p", { className: "hint" }, "穴埋めと和訳の問題は、向きに関係なく教科書と同じ形で出ます。"),
     choice("出題数", [[0, "全部"], [10, "10問"], [20, "20問"], [50, "50問"], ["custom", "指定"]], settings.limit, set("limit")),
     isCustom && textField(`問題数（登録済み ${pool.length}問）`, {
       inputMode: "numeric", maxLength: 4, value: settings.custom || "",
@@ -187,6 +187,7 @@ function renderQuiz() {
   let shownCard = null;
   const submit = h("button", { className: "primary" });
   const fix = h("button", { type: "button", onclick: () => { Q.markCorrect(quiz); step(); celebrate(); } }, "正解にする");
+  const wrong = h("button", { type: "button", onclick: () => { Q.next(quiz); changedAt = Date.now(); step(); } }, "違った");
   const sound = h("button", { type: "button", className: "plain", onclick: () => {
     fx.setMuted(!fx.isMuted());
     drawSound();
@@ -196,7 +197,10 @@ function renderQuiz() {
   let changedAt = 0; // 問題か正誤表示に切り替わった時刻
 
   // 出題中は最初の空欄、答えたあとは最後の欄(Enterで次へ進める)
-  const focusField = () => fields.at(quiz.phase === "ask" ? 0 : -1).focus();
+  const focusField = () => {
+    if (quiz.last?.selfCheck) fix.focus(); // キーボードを閉じて、模範訳と見比べられるようにする
+    else fields.at(quiz.phase === "ask" ? 0 : -1).focus();
+  };
 
   // 教科書と同じく、英文の途中に ( ) の入力欄を並べる
   function buildCloze(parts) {
@@ -270,7 +274,12 @@ function renderQuiz() {
     bar.value = quiz.pos + (asking ? 0 : 1);
     question.textContent = q;
     question.lang = from;
-    question.classList.toggle("long", Boolean(card.cloze));
+    const checking = Boolean(quiz.last?.selfCheck);
+    submit.hidden = checking;
+    wrong.hidden = !checking;
+    fix.textContent = checking ? "合っていた" : "正解にする";
+    fix.classList.toggle("primary", checking);
+    question.classList.toggle("long", Boolean(card.cloze || card.translation));
     const given = asking ? [] : [quiz.last.input].flat();
     fields.forEach((f, i) => {
       f.value = given[i] ?? "";
@@ -279,12 +288,13 @@ function renderQuiz() {
     submit.textContent = asking ? "答える" : "次へ";
     stage.querySelector(".mark")?.remove();
     fix.hidden = asking || quiz.last.ok || !given.join("");
-    feedback.className = "feedback" + (asking ? "" : quiz.last.ok ? " ok" : " ng");
+    feedback.className = "feedback" + (asking ? "" : quiz.last.ok ? " ok" : quiz.last.selfCheck ? " check" : " ng");
     feedback.replaceChildren(...(asking ? [] : [
-      h("p", { className: "verdict" }, quiz.last.ok ? "正解" : "不正解",
+      h("p", { className: "verdict" }, checking ? "模範訳と見比べて採点" : quiz.last.ok ? "正解" : "不正解",
         quiz.last.ok && quiz.streak > 1 && h("span", { className: "streak" }, `${quiz.streak}問連続`)),
-      h("p", { className: card.cloze ? "correct long" : "correct", lang: to },
+      h("p", { className: card.cloze || card.translation ? "correct long" : "correct", lang: to },
         card.cloze ? card.parts.map((t, i) => (i % 2 ? h("u", {}, t) : t)) : answer),
+      ...(card.translation && given[0] ? [h("p", { className: "mine" }, `あなたの訳: ${given[0]}`)] : []),
       ...(card.note ? [h("p", { className: "note" }, card.note)] : []),
     ]));
   }
@@ -293,6 +303,7 @@ function renderQuiz() {
     className: "quiz",
     onsubmit: (e) => {
       e.preventDefault();
+      if (quiz.last?.selfCheck) return;
       // Enterの連打で、正解表示を飛ばしたり次の問題を無記入で答えたりしない
       const tooSoon = Date.now() - changedAt < 300;
       if (quiz.phase === "ask") {
@@ -307,7 +318,7 @@ function renderQuiz() {
     h("div", { className: "quiz-top" }, count,
       h("div", {}, sound, h("button", { type: "button", className: "plain", onclick: leaveQuiz }, "中断"))),
     bar, stage, area, feedback,
-    h("div", { className: "actions" }, submit, fix));
+    h("div", { className: "actions" }, submit, fix, wrong));
 
   drawSound();
   update();
@@ -347,8 +358,8 @@ function parseLines(text) {
   for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
     if (/[|｜]/.test(line)) {
       const [en, ja, ...rest] = line.split(/[|｜]/).map((t) => t.trim());
-      // 空欄のある文は、種類の選択にかかわらず熟語にする
-      if (en && ja) entries.push({ en, ja, note: rest.join(" | "), ...(Q.hasBlanks(en) && { kind: "idiom" }) });
+      // 空欄のある文と和訳の文は、種類の選択にかかわらず熟語にする
+      if (en && ja) entries.push({ en, ja, note: rest.join(" | "), ...((Q.hasBlanks(en) || Q.isSentence(en)) && { kind: "idiom" }) });
       else bad.push(line);
       continue;
     }
@@ -431,7 +442,7 @@ function bookView() {
     addForm,
     h("details", {}, h("summary", {}, "まとめて追加"),
       h("p", { className: "hint" }, "1行に1つ「英語, 日本語」。表計算からの貼り付けもできます。種類は上の選択が使われます。"),
-      h("p", { className: "hint" }, "穴埋めは「[ ]つきの英文 | 日本語文 | 解説」。自動で熟語に入ります。"),
+      h("p", { className: "hint" }, "穴埋めは「[ ]つきの英文 | 日本語文 | 解説」、和訳は「英文 | 訳 | 解説」。自動で熟語に入ります。"),
       area, bulkButton),
     h("div", { className: "list-head" },
       choice("表示", [["all", "すべて"], ...Object.entries(KINDS)], filter.kind, (v) => { filter.kind = v; drawList(); }),

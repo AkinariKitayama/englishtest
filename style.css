@@ -112,6 +112,8 @@ progress::-moz-progress-bar { background: var(--text); }
 .sentence input.blank { width: 8rem; padding: .25rem; margin: 0 .2rem; text-align: center; line-height: 1.5; }
 .sentence input.blank-ng { border-color: var(--ink); color: var(--ink); text-decoration: line-through; }
 u { text-decoration-thickness: 2px; text-underline-offset: .25em; }
+.check .correct { color: var(--text); }
+.mine { margin-top: .5rem; color: var(--sub); overflow-wrap: anywhere; }
 .correct.long { font-size: 1.15rem; line-height: 1.7; }
 .note { margin-top: .75rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); }
 .feedback { min-height: 4.5rem; }
