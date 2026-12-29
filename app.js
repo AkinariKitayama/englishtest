@@ -1,5 +1,6 @@
 import * as store from "./store.js";
 import * as Q from "./quiz.js";
+import * as fx from "./effects.js";
 
 const QUIZ_KEY = "englishtest.quiz";
 const KINDS = { word: "単語", idiom: "熟語" };
@@ -152,20 +153,33 @@ function renderQuiz() {
   const count = h("p", { className: "count" });
   const bar = h("progress");
   const question = h("p", { className: "question" });
+  const stage = h("div", { className: "stage" }, question);
   const feedback = h("div", { className: "feedback", "aria-live": "polite" });
   const input = h("input", {
     type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off",
     spellcheck: false, enterkeyhint: "go", className: "answer",
   });
   const submit = h("button", { className: "primary" });
-  const giveUp = h("button", { type: "button", onclick: () => { give(""); } }, "わからない");
-  const fix = h("button", { type: "button", onclick: () => { Q.markCorrect(quiz); step(); } }, "正解にする");
-  let answeredAt = 0;
+  const fix = h("button", { type: "button", onclick: () => { Q.markCorrect(quiz); step(); celebrate(); } }, "正解にする");
+  const sound = h("button", { type: "button", className: "plain", onclick: () => {
+    fx.setMuted(!fx.isMuted());
+    drawSound();
+    input.focus();
+  } });
+  const drawSound = () => { sound.textContent = fx.isMuted() ? "音 オフ" : "音 オン"; };
+  let changedAt = 0; // 問題か正誤表示に切り替わった時刻
 
   function give(text) {
     Q.answer(quiz, text);
-    answeredAt = Date.now();
+    changedAt = Date.now();
     step();
+    if (quiz.last.ok) celebrate();
+  }
+
+  function celebrate() {
+    stage.append(fx.mark(fx.isMilestone(quiz.streak)));
+    feedback.classList.add("pop");
+    fx.correctSound(quiz.streak);
   }
 
   function step() {
@@ -189,11 +203,12 @@ function renderQuiz() {
     if (asking) input.value = "";
     else input.value = quiz.last.input;
     submit.textContent = asking ? "答える" : "次へ";
-    giveUp.hidden = !asking;
+    stage.querySelector(".mark")?.remove();
     fix.hidden = asking || quiz.last.ok || !quiz.last.input;
     feedback.className = "feedback" + (asking ? "" : quiz.last.ok ? " ok" : " ng");
     feedback.replaceChildren(...(asking ? [] : [
-      h("p", { className: "verdict" }, quiz.last.ok ? "正解" : "不正解"),
+      h("p", { className: "verdict" }, quiz.last.ok ? "正解" : "不正解",
+        quiz.last.ok && quiz.streak > 1 && h("span", { className: "streak" }, `${quiz.streak}問連続`)),
       h("p", { className: "correct", lang: to }, answer),
     ]));
   }
@@ -202,20 +217,23 @@ function renderQuiz() {
     className: "quiz",
     onsubmit: (e) => {
       e.preventDefault();
+      // Enterの連打で、正解表示を飛ばしたり次の問題を無記入で答えたりしない
+      const tooSoon = Date.now() - changedAt < 300;
       if (quiz.phase === "ask") {
-        if (input.value.trim()) give(input.value);
-        else input.focus();
-      } else if (Date.now() - answeredAt > 250) { // Enterの連打で正解表示を飛ばさない
+        if (input.value.trim() || !tooSoon) give(input.value); // 無記入は不正解になる
+      } else if (!tooSoon) {
         Q.next(quiz);
+        changedAt = Date.now();
         step();
       }
     },
   },
     h("div", { className: "quiz-top" }, count,
-      h("button", { type: "button", className: "plain", onclick: leaveQuiz }, "中断")),
-    bar, question, input, feedback,
-    h("div", { className: "actions" }, submit, giveUp, fix));
+      h("div", {}, sound, h("button", { type: "button", className: "plain", onclick: leaveQuiz }, "中断"))),
+    bar, stage, input, feedback,
+    h("div", { className: "actions" }, submit, fix));
 
+  drawSound();
   update();
   app.replaceChildren(form);
   input.focus();
@@ -224,7 +242,9 @@ function renderQuiz() {
 function resultView() {
   const done = quiz.phase === "done";
   const { total, correct } = quiz.history.at(-1);
+  if (done) fx.finishSound();
   return h("section", { className: "result" },
+    done && fx.mark(true),
     h("h2", {}, done ? `${quiz.round}周で全問正解` : `${quiz.round}周目　${correct} / ${total} 正解`),
     done
       ? h("ol", { className: "rounds" }, quiz.history.map((r, i) =>

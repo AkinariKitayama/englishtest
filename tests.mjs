@@ -50,3 +50,21 @@ test("出題数を制限できる", () => {
   assert.equal(Q.createQuiz(items, { dir: "en-ja", limit: 10 }).queue.length, 10);
   assert.equal(Q.createQuiz(items, { dir: "en-ja", limit: 0 }).queue.length, 30);
 });
+
+test("無記入は不正解、連続正解数を数える", () => {
+  const items = ["a", "b", "c", "d"].map((x) => ({ id: x, en: x, ja: x + "訳" }));
+  const q = Q.createQuiz(items, { dir: "ja-en" });
+  const right = () => { Q.answer(q, Q.current(q).answer); };
+  right(); Q.next(q); right();
+  assert.equal(q.streak, 2);
+  Q.next(q);
+  Q.answer(q, "x");
+  assert.equal(q.streak, 0);
+  Q.markCorrect(q);
+  assert.equal(q.streak, 3);
+  Q.next(q);
+  Q.answer(q, "");
+  assert.equal(q.last.ok, false);
+  assert.equal(q.missed.length, 1);
+  assert.equal(q.streak, 0);
+});

@@ -16,7 +16,7 @@ export function createQuiz(items, { dir, limit }) {
   const cards = shuffle(items)
     .slice(0, limit || items.length)
     .map(({ id, en, ja }) => ({ id, en, ja }));
-  return { dir, round: 1, queue: cards, pos: 0, missed: [], history: [], phase: "ask", last: null };
+  return { dir, round: 1, queue: cards, pos: 0, missed: [], history: [], phase: "ask", last: null, streak: 0 };
 }
 
 export function current(quiz) {
@@ -30,7 +30,9 @@ export function answer(quiz, input) {
   const { answer: correct, to } = current(quiz);
   const ok = isCorrect(input, correct, to);
   if (!ok) quiz.missed.push(quiz.queue[quiz.pos]);
-  quiz.last = { input: input.trim(), ok };
+  const before = quiz.streak || 0;
+  quiz.last = { input: input.trim(), ok, before };
+  quiz.streak = ok ? before + 1 : 0; // 連続正解数
   quiz.phase = "feedback";
 }
 
@@ -39,6 +41,7 @@ export function markCorrect(quiz) {
   if (quiz.phase !== "feedback" || quiz.last.ok) return;
   quiz.missed.pop();
   quiz.last.ok = true;
+  quiz.streak = (quiz.last.before || 0) + 1;
 }
 
 export function next(quiz) {

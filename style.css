@@ -92,9 +92,19 @@ nav button[aria-current=page] { color: var(--text); font-weight: 600; box-shadow
 .count { color: var(--sub); font-size: .875rem; font-variant-numeric: tabular-nums; }
 progress { appearance: none; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--line); }
 progress::-webkit-progress-bar { background: var(--line); }
-progress::-webkit-progress-value { background: var(--text); }
+progress::-webkit-progress-value { background: var(--text); transition: width .25s ease-out; }
 progress::-moz-progress-bar { background: var(--text); }
 .question { display: grid; align-items: center; min-height: 6.5rem; font-size: 1.75rem; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
+.stage { position: relative; }
+.mark { position: absolute; top: 50%; right: 0; width: 7rem; height: 7rem; margin-top: -3.5rem; pointer-events: none; overflow: visible; rotate: -8deg; }
+.mark path { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; animation: draw .32s ease-out; }
+.mark.flower path { stroke-width: 3.5; animation-duration: .75s; }
+.result .mark { position: static; width: 11rem; height: 11rem; margin: 0 auto; }
+.result .mark path { animation-duration: 1.1s; }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.pop { animation: pop .3s cubic-bezier(.2, 1.6, .4, 1); transform-origin: left center; }
+@keyframes pop { from { transform: scale(.85); } }
+.streak { margin-left: .75rem; color: var(--ink); }
 .answer { font-size: 1.2rem; }
 .feedback { min-height: 4.5rem; }
 .verdict { font-size: .875rem; font-weight: 600; }
@@ -150,4 +160,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   pointer-events: none;
 }
 #toast.show { opacity: 1; visibility: visible; }
-@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  #toast, progress::-webkit-progress-value { transition: none; }
+  .mark path, .pop { animation: none; }
+}
