@@ -69,7 +69,7 @@ export async function refresh() {
   const all = [];
   for (let from = 0; ; from += PAGE) {
     const rows = check(
-      await client.from("items").select("id,kind,en,ja,created_at")
+      await client.from("items").select("*")
         .order("created_at", { ascending: false }).order("id")
         .range(from, from + PAGE - 1));
     all.push(...rows);
@@ -85,7 +85,10 @@ export async function add(entries) {
   const fresh = [];
   for (const e of entries) {
     if (![...items, ...fresh].some((x) => same(x, e))) {
-      fresh.push({ id: newId(), kind: e.kind, en: e.en, ja: e.ja, created_at: new Date().toISOString() });
+      fresh.push({
+        id: newId(), kind: e.kind, en: e.en, ja: e.ja, created_at: new Date().toISOString(),
+        ...(e.note && { note: e.note }),
+      });
     }
   }
   if (fresh.length) {
@@ -95,9 +98,11 @@ export async function add(entries) {
   return fresh.length;
 }
 
-export async function update(id, { kind, en, ja }) {
-  if (isCloud) check(await client.from("items").update({ kind, en, ja }).eq("id", id));
-  setItems(items.map((x) => (x.id === id ? { ...x, kind, en, ja } : x)));
+export async function update(id, { kind, en, ja, note }) {
+  const values = { kind, en, ja };
+  if (note || items.find((x) => x.id === id)?.note) values.note = note || null;
+  if (isCloud) check(await client.from("items").update(values).eq("id", id));
+  setItems(items.map((x) => (x.id === id ? { ...x, ...values } : x)));
 }
 
 export async function remove(id) {

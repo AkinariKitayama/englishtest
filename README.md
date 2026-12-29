@@ -25,6 +25,16 @@ http://localhost:8000 を開く。テストは `node --test tests.mjs`。
 
 `config.js` のキーは公開されても問題ありません。データは `schema.sql` のRow Level Securityで守られ、ログインした本人しか読み書きできません。`secret` / `service_role` キーは書かないでください。
 
+解説欄ができる前に `schema.sql` を実行した場合は、`add-note.sql` も一度実行する。
+
+## 穴埋めの熟語
+
+「まとめて追加」に、1行に1問ずつ次の形で貼り付ける。`[ ]` の中が空欄になる。解説は省略できる。
+
+```
+Please [turn] [off] the light. | 電気を消してください。 | turn off A ／ Aを消す
+```
+
 ## 公開（GitHub Pages）
 
 リポジトリの Settings → Pages で、Branchを `main`、フォルダを `/ (root)` にして保存する。

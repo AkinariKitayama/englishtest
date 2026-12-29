@@ -44,8 +44,8 @@ async function run(button, task) {
     await task();
   } catch (e) {
     console.error(e);
-    toast(e.code === "invalid_credentials"
-      ? "メールアドレスかパスワードが違います"
+    toast(e.code === "invalid_credentials" ? "メールアドレスかパスワードが違います"
+      : e.code === "PGRST204" ? "解説を保存する準備がまだです。Supabaseで add-note.sql を実行してください"
       : "保存・通信に失敗しました。接続を確認してもう一度試してください");
   } finally {
     button.disabled = false;
@@ -125,6 +125,7 @@ function testView() {
       h("button", { type: "button", onclick: () => { quiz = saved; render(); } }, "続きから")),
     choice("範囲", [["word", "単語"], ["idiom", "熟語"], ["all", "両方"]], settings.kind, set("kind")),
     choice("向き", [["en-ja", "英 → 日"], ["ja-en", "日 → 英"]], settings.dir, set("dir")),
+    pool.some(Q.isCloze) && h("p", { className: "hint" }, "穴埋めの熟語は、向きに関係なく英文の空欄を埋める形で出ます。"),
     choice("出題数", [[0, "全部"], [10, "10問"], [20, "20問"], [50, "50問"], ["custom", "指定"]], settings.limit, set("limit")),
     isCustom && textField(`問題数（登録済み ${pool.length}問）`, {
       inputMode: "numeric", maxLength: 4, value: settings.custom || "",
@@ -176,22 +177,71 @@ function renderQuiz() {
   const question = h("p", { className: "question" });
   const stage = h("div", { className: "stage" }, question);
   const feedback = h("div", { className: "feedback", "aria-live": "polite" });
-  const input = h("input", {
+  const newInput = (props) => h("input", {
     type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off",
-    spellcheck: false, enterkeyhint: "go", className: "answer",
+    spellcheck: false, enterkeyhint: "go", ...props,
   });
+  const single = newInput({ className: "answer" });
+  const area = h("div", {}, single);
+  let fields = [single];
+  let shownCard = null;
   const submit = h("button", { className: "primary" });
   const fix = h("button", { type: "button", onclick: () => { Q.markCorrect(quiz); step(); celebrate(); } }, "正解にする");
   const sound = h("button", { type: "button", className: "plain", onclick: () => {
     fx.setMuted(!fx.isMuted());
     drawSound();
-    input.focus();
+    focusField();
   } });
   const drawSound = () => { sound.textContent = fx.isMuted() ? "音 オフ" : "音 オン"; };
   let changedAt = 0; // 問題か正誤表示に切り替わった時刻
 
-  function give(text) {
-    Q.answer(quiz, text);
+  // 出題中は最初の空欄、答えたあとは最後の欄(Enterで次へ進める)
+  const focusField = () => fields.at(quiz.phase === "ask" ? 0 : -1).focus();
+
+  // 教科書と同じく、英文の途中に ( ) の入力欄を並べる
+  function buildCloze(parts) {
+    fields = [];
+    const total = (parts.length - 1) / 2;
+    const sentence = parts.map((part, i) => {
+      if (i % 2 === 0) return part;
+      const n = fields.length;
+      const goNext = () => fields[n + 1].focus();
+      const isLast = n === total - 1;
+      const field = newInput({
+        className: "blank", lang: "en", enterkeyhint: isLast ? "go" : "next",
+        "aria-label": `空欄${n + 1}（全${total}か所）`,
+        onkeydown: (e) => {
+          if (e.key === "Enter" && !e.isComposing && !isLast && quiz.phase === "ask") {
+            e.preventDefault();
+            goNext();
+          }
+        },
+        oninput: () => { // スペースでも次の空欄へ進む
+          if (quiz.phase !== "ask" || part.includes(" ") || !/\S\s$/.test(field.value)) return;
+          field.value = field.value.trim();
+          if (!isLast) goNext();
+        },
+      });
+      fields.push(field);
+      return h("span", { className: "paren" }, "(", field, ")");
+    });
+    area.replaceChildren(h("p", { className: "sentence", lang: "en" }, sentence));
+  }
+
+  function showCard(card) {
+    if (shownCard === quiz.queue[quiz.pos]) return;
+    shownCard = quiz.queue[quiz.pos];
+    if (card.cloze) return buildCloze(card.parts);
+    fields = [single];
+    if (!single.isConnected || single.parentNode !== area) area.replaceChildren(single);
+    single.lang = card.to;
+    single.placeholder = `${LANGS[card.to]}で入力`;
+    single.setAttribute("aria-label", `${LANGS[card.to]}で答える`);
+  }
+
+  function give() {
+    const texts = fields.map((f) => f.value);
+    Q.answer(quiz, shownCard && Q.isCloze(shownCard) ? texts : texts[0]);
     changedAt = Date.now();
     step();
     if (quiz.last.ok) celebrate();
@@ -207,30 +257,35 @@ function renderQuiz() {
     saveQuiz();
     if (quiz.phase !== "ask" && quiz.phase !== "feedback") return render();
     update();
-    input.focus();
+    focusField();
   }
 
   function update() {
-    const { question: q, answer, from, to } = Q.current(quiz);
+    const card = Q.current(quiz);
+    const { question: q, answer, from, to } = card;
+    showCard(card);
     const asking = quiz.phase === "ask";
     count.textContent = `${quiz.round}周目　${quiz.pos + 1} / ${quiz.queue.length}`;
     bar.max = quiz.queue.length;
     bar.value = quiz.pos + (asking ? 0 : 1);
     question.textContent = q;
     question.lang = from;
-    input.lang = to;
-    input.placeholder = `${LANGS[to]}で入力`;
-    input.setAttribute("aria-label", `${LANGS[to]}で答える`);
-    if (asking) input.value = "";
-    else input.value = quiz.last.input;
+    question.classList.toggle("long", Boolean(card.cloze));
+    const given = asking ? [] : [quiz.last.input].flat();
+    fields.forEach((f, i) => {
+      f.value = given[i] ?? "";
+      f.classList.toggle("blank-ng", !asking && Boolean(card.cloze) && !quiz.last.ok && !quiz.last.results[i]);
+    });
     submit.textContent = asking ? "答える" : "次へ";
     stage.querySelector(".mark")?.remove();
-    fix.hidden = asking || quiz.last.ok || !quiz.last.input;
+    fix.hidden = asking || quiz.last.ok || !given.join("");
     feedback.className = "feedback" + (asking ? "" : quiz.last.ok ? " ok" : " ng");
     feedback.replaceChildren(...(asking ? [] : [
       h("p", { className: "verdict" }, quiz.last.ok ? "正解" : "不正解",
         quiz.last.ok && quiz.streak > 1 && h("span", { className: "streak" }, `${quiz.streak}問連続`)),
-      h("p", { className: "correct", lang: to }, answer),
+      h("p", { className: card.cloze ? "correct long" : "correct", lang: to },
+        card.cloze ? card.parts.map((t, i) => (i % 2 ? h("u", {}, t) : t)) : answer),
+      ...(card.note ? [h("p", { className: "note" }, card.note)] : []),
     ]));
   }
 
@@ -241,7 +296,7 @@ function renderQuiz() {
       // Enterの連打で、正解表示を飛ばしたり次の問題を無記入で答えたりしない
       const tooSoon = Date.now() - changedAt < 300;
       if (quiz.phase === "ask") {
-        if (input.value.trim() || !tooSoon) give(input.value); // 無記入は不正解になる
+        if (fields.some((f) => f.value.trim()) || !tooSoon) give(); // 無記入は不正解になる
       } else if (!tooSoon) {
         Q.next(quiz);
         changedAt = Date.now();
@@ -251,13 +306,13 @@ function renderQuiz() {
   },
     h("div", { className: "quiz-top" }, count,
       h("div", {}, sound, h("button", { type: "button", className: "plain", onclick: leaveQuiz }, "中断"))),
-    bar, stage, input, feedback,
+    bar, stage, area, feedback,
     h("div", { className: "actions" }, submit, fix));
 
   drawSound();
   update();
   app.replaceChildren(form);
-  input.focus();
+  focusField();
 }
 
 function resultView() {
@@ -272,7 +327,7 @@ function resultView() {
           h("li", {}, h("span", {}, `${i + 1}周目`), h("span", {}, `${r.correct} / ${r.total}`))))
       : [h("p", {}, "間違えた問題"),
          h("ul", { className: "missed" }, quiz.missed.map((c) =>
-           h("li", {}, h("span", { lang: "en" }, c.en), h("span", { className: "ink" }, c.ja))))],
+           h("li", {}, h("span", { lang: "en" }, Q.plainEn(c)), h("span", { className: "ink" }, c.ja))))],
     done
       ? h("button", { className: "primary", type: "button", onclick: leaveQuiz }, "終わる")
       : h("div", { className: "actions" },
@@ -285,11 +340,18 @@ function resultView() {
 
 // ---- 単語帳 ----
 
-// 1行に「英語, 日本語」。区切りはタブ・カンマ・=
+// 1行に「英語, 日本語」。区切りはタブ・カンマ・=。解説つきは「英語 | 日本語 | 解説」
 function parseLines(text) {
   const entries = [];
   const bad = [];
   for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    if (/[|｜]/.test(line)) {
+      const [en, ja, ...rest] = line.split(/[|｜]/).map((t) => t.trim());
+      // 空欄のある文は、種類の選択にかかわらず熟語にする
+      if (en && ja) entries.push({ en, ja, note: rest.join(" | "), ...(Q.hasBlanks(en) && { kind: "idiom" }) });
+      else bad.push(line);
+      continue;
+    }
     const m = line.match(/^([^\t]+)\t(.+)$/) || line.match(/^([^,，=＝]+)[,，=＝](.+)$/);
     if (m && m[1].trim() && m[2].trim()) entries.push({ en: m[1].trim(), ja: m[2].trim() });
     else bad.push(line);
@@ -305,35 +367,40 @@ function bookView() {
     const word = filter.text.trim().toLowerCase();
     const shown = store.getItems().filter((x) =>
       (filter.kind === "all" || x.kind === filter.kind) &&
-      (!word || x.en.toLowerCase().includes(word) || x.ja.toLowerCase().includes(word)));
+      (!word || x.en.toLowerCase().includes(word) || x.ja.toLowerCase().includes(word) || Q.plainEn(x).toLowerCase().includes(word)));
     total.textContent = `${shown.length}件`;
     list.replaceChildren(...shown.map((x) => h("li", {},
-      h("button", { type: "button", onclick: () => openEditor(x), "aria-label": `${x.en}を編集` },
-        h("span", { lang: "en" }, x.en), h("span", { className: "ink" }, x.ja),
+      h("button", { type: "button", onclick: () => openEditor(x), "aria-label": `${Q.plainEn(x)}を編集` },
+        h("span", { lang: "en" }, Q.isCloze(x) ? Q.splitBlanks(x.en).map((t, i) => (i % 2 ? h("u", {}, t) : t)) : x.en), h("span", { className: "ink" }, x.ja),
         h("small", {}, KINDS[x.kind])))));
   }
 
   const en = textField("英語", { lang: "en", required: true, enterkeyhint: "next" });
   const ja = textField("日本語", { lang: "ja", required: true, enterkeyhint: "done", placeholder: "複数の意味は「、」で区切る" });
+  const note = textField("解説（なくてもよい）", { lang: "ja", enterkeyhint: "done" });
+  const clozeHint = h("p", { className: "hint" }, "穴埋めにするときは、英文の空欄を [ ] で囲みます。例: Please [fill] [out] this form.");
+  const showIdiomFields = () => { note.hidden = clozeHint.hidden = addKind !== "idiom"; };
+  showIdiomFields();
+  const noteInput = note.querySelector("input");
   const enInput = en.querySelector("input");
   const jaInput = ja.querySelector("input");
   const addButton = h("button", { className: "primary" }, "追加");
-  const kindChoice = () => choice("種類", Object.entries(KINDS), addKind, (v) => { addKind = v; });
+  const kindChoice = () => choice("種類", Object.entries(KINDS), addKind, (v) => { addKind = v; showIdiomFields(); });
 
   const addForm = h("form", {
     onsubmit: (e) => {
       e.preventDefault();
-      const entry = { kind: addKind, en: enInput.value.trim(), ja: jaInput.value.trim() };
+      const entry = { kind: addKind, en: enInput.value.trim(), ja: jaInput.value.trim(), note: addKind === "idiom" ? noteInput.value.trim() : "" };
       if (!entry.en || !entry.ja) return;
       enInput.focus(); // 続けて追加できるように英語の欄へ戻す
       run(addButton, async () => {
         const n = await store.add([entry]);
         toast(n ? `「${entry.en}」を追加しました` : "すでに登録されています");
-        enInput.value = jaInput.value = "";
+        enInput.value = jaInput.value = noteInput.value = "";
         drawList();
       });
     },
-  }, kindChoice(), en, ja, addButton);
+  }, kindChoice(), clozeHint, en, ja, note, addButton);
 
   const area = h("textarea", {
     rows: 6, autocapitalize: "off", spellcheck: false, "aria-label": "まとめて追加する内容",
@@ -343,7 +410,7 @@ function bookView() {
     const { entries, bad } = parseLines(area.value);
     if (!entries.length) return toast("「英語, 日本語」の形で1行に1つ入力してください");
     run(bulkButton, async () => {
-      const n = await store.add(entries.map((x) => ({ ...x, kind: addKind })));
+      const n = await store.add(entries.map((x) => ({ kind: addKind, ...x })));
       area.value = bad.join("\n");
       toast(`${n}件追加しました` + (bad.length ? `。読み取れない${bad.length}行を残しています` : ""));
       drawList();
@@ -364,6 +431,7 @@ function bookView() {
     addForm,
     h("details", {}, h("summary", {}, "まとめて追加"),
       h("p", { className: "hint" }, "1行に1つ「英語, 日本語」。表計算からの貼り付けもできます。種類は上の選択が使われます。"),
+      h("p", { className: "hint" }, "穴埋めは「[ ]つきの英文 | 日本語文 | 解説」。自動で熟語に入ります。"),
       area, bulkButton),
     h("div", { className: "list-head" },
       choice("表示", [["all", "すべて"], ...Object.entries(KINDS)], filter.kind, (v) => { filter.kind = v; drawList(); }),
@@ -381,6 +449,7 @@ function openEditor(item) {
   let kind = item.kind;
   const en = textField("英語", { lang: "en", required: true, value: item.en });
   const ja = textField("日本語", { lang: "ja", required: true, value: item.ja });
+  const note = textField("解説（なくてもよい）", { lang: "ja", value: item.note ?? "" });
   const save = h("button", { className: "primary" }, "保存");
   const del = h("button", { type: "button", className: "danger", onclick: () => {
     if (!confirm(`「${item.en}」を削除しますか？`)) return;
@@ -394,7 +463,7 @@ function openEditor(item) {
     h("form", {
       onsubmit: (e) => {
         e.preventDefault();
-        const next = { kind, en: en.querySelector("input").value.trim(), ja: ja.querySelector("input").value.trim() };
+        const next = { kind, en: en.querySelector("input").value.trim(), ja: ja.querySelector("input").value.trim(), note: note.querySelector("input").value.trim() };
         if (!next.en || !next.ja) return;
         run(save, async () => {
           await store.update(item.id, next);
@@ -402,7 +471,7 @@ function openEditor(item) {
           toast("保存しました");
         });
       },
-    }, choice("種類", Object.entries(KINDS), kind, (v) => { kind = v; }), en, ja,
+    }, choice("種類", Object.entries(KINDS), kind, (v) => { kind = v; }), en, ja, note,
       h("div", { className: "actions" }, save,
         h("button", { type: "button", onclick: () => dialog.close() }, "やめる"), del)));
   document.body.append(dialog);

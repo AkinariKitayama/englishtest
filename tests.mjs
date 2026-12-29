@@ -68,3 +68,20 @@ test("無記入は不正解、連続正解数を数える", () => {
   assert.equal(q.missed.length, 1);
   assert.equal(q.streak, 0);
 });
+
+test("穴埋めは空欄ごとに判定し、すべて合えば正解", () => {
+  const items = [{ id: 1, kind: "idiom", en: "Please [turn] ［off］ the light.", ja: "電気を消して。", note: "解説" }];
+  for (const [input, results] of [
+    [["Turn", "off "], [true, true]], [["turn", "of"], [true, false]], [["", ""], [false, false]],
+  ]) {
+    const q = Q.createQuiz(items, { dir: "en-ja" });
+    const c = Q.current(q);
+    assert.equal(c.question, "電気を消して。");
+    assert.equal(c.answer, "Please turn off the light.");
+    assert.equal(c.note, "解説");
+    Q.answer(q, input);
+    assert.deepEqual(q.last.results, results);
+    assert.equal(q.last.ok, results.every(Boolean));
+  }
+  assert.equal(Q.isCloze({ kind: "word", en: "a [an]" }), false);
+});

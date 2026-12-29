@@ -6,6 +6,7 @@ create table public.items (
   kind text not null check (kind in ('word', 'idiom')),
   en text not null check (en <> ''),
   ja text not null check (ja <> ''),
+  note text,
   created_at timestamptz not null default now()
 );
 

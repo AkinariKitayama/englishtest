@@ -3,6 +3,13 @@ import { isCorrect } from "./judge.js";
 // 周回テストの進行。状態はただのオブジェクトなので、そのまま保存・復元できる。
 // phase: ask(出題中) → feedback(正誤表示) → … → roundEnd(周の終わり) → ask … → done
 
+// 英文の [ ] で囲んだ部分が空欄になる。["He is ", "good", " at it."] のように、奇数番目が答え。
+const BLANK = /[\[［]([^\]］]+)[\]］]/;
+export const splitBlanks = (en) => en.split(BLANK).map((t, i) => (i % 2 ? t.trim() : t));
+export const hasBlanks = (en) => BLANK.test(en);
+export const isCloze = (item) => item.kind === "idiom" && hasBlanks(item.en);
+export const plainEn = (item) => (isCloze(item) ? splitBlanks(item.en).join("") : item.en);
+
 export function shuffle(list) {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) {
@@ -15,23 +22,32 @@ export function shuffle(list) {
 export function createQuiz(items, { dir, limit }) {
   const cards = shuffle(items)
     .slice(0, limit || items.length)
-    .map(({ id, en, ja }) => ({ id, en, ja }));
+    .map(({ id, kind, en, ja, note }) => ({ id, kind, en, ja, note }));
   return { dir, round: 1, queue: cards, pos: 0, missed: [], history: [], phase: "ask", last: null, streak: 0 };
 }
 
 export function current(quiz) {
   const card = quiz.queue[quiz.pos];
+  if (isCloze(card)) {
+    // 穴埋めは向きの設定によらず、日本語文を見て英文を完成させる
+    return { cloze: true, parts: splitBlanks(card.en), question: card.ja, answer: plainEn(card), note: card.note, from: "ja", to: "en" };
+  }
   const [from, to] = quiz.dir === "ja-en" ? ["ja", "en"] : ["en", "ja"];
-  return { question: card[from], answer: card[to], from, to };
+  return { question: card[from], answer: card[to], note: card.note, from, to };
 }
 
+// 穴埋めのinputは、空欄ごとの答えの配列
 export function answer(quiz, input) {
   if (quiz.phase !== "ask") return;
-  const { answer: correct, to } = current(quiz);
-  const ok = isCorrect(input, correct, to);
+  const { cloze, parts, answer: correct, to } = current(quiz);
+  const given = [input].flat().map((t) => t.trim());
+  const results = cloze
+    ? parts.filter((_, i) => i % 2).map((word, i) => isCorrect(given[i] ?? "", word, "en"))
+    : [isCorrect(given[0], correct, to)];
+  const ok = results.every(Boolean);
   if (!ok) quiz.missed.push(quiz.queue[quiz.pos]);
   const before = quiz.streak || 0;
-  quiz.last = { input: input.trim(), ok, before };
+  quiz.last = { input: cloze ? given : given[0], results, ok, before };
   quiz.streak = ok ? before + 1 : 0; // 連続正解数
   quiz.phase = "feedback";
 }
