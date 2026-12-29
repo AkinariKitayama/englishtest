@@ -1,0 +1,115 @@
+import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+
+const SDK = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm";
+const LOCAL_KEY = "englishtest.items";
+const PAGE = 1000; // Supabaseが一度に返す最大行数
+
+export const isCloud = Boolean(SUPABASE_URL && SUPABASE_KEY);
+
+let client = null;
+let user = null;
+let items = [];
+
+export const getItems = () => items;
+export const getUser = () => user;
+
+function read(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) || [];
+  } catch {
+    return [];
+  }
+}
+
+const cacheKey = () => (isCloud ? `englishtest.cache.${user.id}` : LOCAL_KEY);
+
+function setItems(list) {
+  items = list;
+  localStorage.setItem(cacheKey(), JSON.stringify(items));
+}
+
+function check({ data, error }) {
+  if (error) throw error;
+  return data;
+}
+
+// randomUUIDはhttps以外では使えないため、ローカル確認用の代替を用意する
+const newId = () =>
+  crypto.randomUUID?.() ??
+  "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+    (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16));
+
+export async function init() {
+  if (!isCloud) {
+    items = read(LOCAL_KEY);
+    return;
+  }
+  const { createClient } = await import(SDK);
+  client = createClient(SUPABASE_URL, SUPABASE_KEY);
+  const { session } = check(await client.auth.getSession());
+  user = session?.user ?? null;
+  if (user) items = read(cacheKey());
+}
+
+export async function login(email, password) {
+  ({ user } = check(await client.auth.signInWithPassword({ email, password })));
+  items = read(cacheKey());
+}
+
+export async function logout() {
+  await client.auth.signOut({ scope: "local" });
+  localStorage.removeItem(cacheKey());
+  user = null;
+  items = [];
+}
+
+// ほかの端末での変更を取り込む
+export async function refresh() {
+  if (!isCloud || !user) return;
+  const all = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(
+      await client.from("items").select("id,kind,en,ja,created_at")
+        .order("created_at", { ascending: false }).order("id")
+        .range(from, from + PAGE - 1));
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  setItems(all);
+}
+
+const same = (a, b) => a.kind === b.kind && a.en === b.en && a.ja === b.ja;
+
+// 登録済みのものは飛ばし、実際に追加した件数を返す
+export async function add(entries) {
+  const fresh = [];
+  for (const e of entries) {
+    if (![...items, ...fresh].some((x) => same(x, e))) {
+      fresh.push({ id: newId(), kind: e.kind, en: e.en, ja: e.ja, created_at: new Date().toISOString() });
+    }
+  }
+  if (fresh.length) {
+    if (isCloud) check(await client.from("items").insert(fresh));
+    setItems([...fresh, ...items]);
+  }
+  return fresh.length;
+}
+
+export async function update(id, { kind, en, ja }) {
+  if (isCloud) check(await client.from("items").update({ kind, en, ja }).eq("id", id));
+  setItems(items.map((x) => (x.id === id ? { ...x, kind, en, ja } : x)));
+}
+
+export async function remove(id) {
+  if (isCloud) check(await client.from("items").delete().eq("id", id));
+  setItems(items.filter((x) => x.id !== id));
+}
+
+// 同期を設定する前にこの端末へ保存していた単語
+export const localLeftovers = () => (isCloud ? read(LOCAL_KEY) : []);
+
+export async function moveLocalToCloud() {
+  const count = await add(localLeftovers());
+  localStorage.removeItem(LOCAL_KEY);
+  return count;
+}

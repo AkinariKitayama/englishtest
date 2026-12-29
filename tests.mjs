@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { isCorrect } from "./judge.js";
+import * as Q from "./quiz.js";
+
+test("英語の答え合わせ", () => {
+  assert.ok(isCorrect("Apple ", "apple", "en"));
+  assert.ok(isCorrect("ａｐｐｌｅ", "apple", "en"));
+  assert.ok(isCorrect("look forward to", "look forward to ~", "en"));
+  assert.ok(isCorrect("don’t mind", "don't mind", "en"));
+  assert.ok(isCorrect("colour", "color / colour", "en"));
+  assert.ok(isCorrect("not only A but also B", "not only A, but also B", "en"));
+  assert.ok(!isCorrect("aple", "apple", "en"));
+  assert.ok(!isCorrect("", "apple", "en"));
+  assert.ok(!isCorrect("~", "apple", "en"));
+});
+
+test("日本語の答え合わせ", () => {
+  assert.ok(isCorrect("達成する", "（〜を）達成する、成し遂げる", "ja"));
+  assert.ok(isCorrect("を達成する", "（〜を）達成する、成し遂げる", "ja"));
+  assert.ok(isCorrect("成し遂げる", "（〜を）達成する、成し遂げる", "ja"));
+  assert.ok(isCorrect("成し遂げる、達成する", "（〜を）達成する、成し遂げる", "ja"));
+  assert.ok(isCorrect("りんご", "リンゴ", "ja"));
+  assert.ok(isCorrect("世話をする", "(人、物の)世話をする", "ja"));
+  assert.ok(!isCorrect("人", "(人、物の)世話をする", "ja"));
+  assert.ok(!isCorrect("達成する、食べる", "達成する", "ja"));
+});
+
+test("間違えた問題だけで周回し、全問正解で終わる", () => {
+  const items = ["a", "b", "c"].map((x) => ({ id: x, en: x, ja: x + "訳" }));
+  const q = Q.createQuiz(items, { dir: "ja-en" });
+  while (q.phase !== "roundEnd") {
+    Q.answer(q, Q.current(q).answer === "a" ? "a" : "x");
+    Q.next(q);
+  }
+  assert.deepEqual(q.history, [{ total: 3, correct: 1 }]);
+  Q.startNextRound(q);
+  assert.deepEqual(q.queue.map((c) => c.id).sort(), ["b", "c"]);
+  Q.answer(q, "x");
+  Q.markCorrect(q);
+  Q.next(q);
+  Q.answer(q, Q.current(q).answer);
+  Q.next(q);
+  assert.equal(q.phase, "done");
+  assert.equal(q.round, 2);
+});
+
+test("出題数を制限できる", () => {
+  const items = Array.from({ length: 30 }, (_, i) => ({ id: i, en: "e" + i, ja: "j" + i }));
+  assert.equal(Q.createQuiz(items, { dir: "en-ja", limit: 10 }).queue.length, 10);
+  assert.equal(Q.createQuiz(items, { dir: "en-ja", limit: 0 }).queue.length, 30);
+});

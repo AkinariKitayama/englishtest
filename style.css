@@ -1,0 +1,153 @@
+/* 赤シートで隠す単語帳がモチーフ。答えは朱色のインクで書く。 */
+:root {
+  color-scheme: light dark;
+  --bg: #f4f6f5;
+  --surface: #ffffff;
+  --text: #1d2524;
+  --sub: #5b6866;
+  --line: #cfd7d5;
+  --ink: #c23522;
+  --on-ink: #ffffff;
+  --ok: #17694f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151a19;
+    --surface: #1f2625;
+    --text: #e6ecea;
+    --sub: #9daba8;
+    --line: #3a4543;
+    --ink: #ff8571;
+    --on-ink: #2a0d08;
+    --ok: #6cc9a6;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif;
+}
+p, h1, h2, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+#app {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem calc(2rem + env(safe-area-inset-bottom));
+}
+section, form { display: grid; gap: 1.25rem; }
+section > *, form > * { min-width: 0; }
+
+/* 16px未満だとiOSで入力時に画面が拡大される */
+button, input, textarea { font: inherit; color: inherit; }
+button {
+  min-height: 2.75rem;
+  padding: 0 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:disabled { opacity: .5; }
+.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); font-weight: 600; }
+.danger { color: var(--ink); margin-left: auto; }
+.plain { border: 0; background: none; color: var(--sub); padding: 0 .5rem; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+input:not([type=radio]), textarea {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+::placeholder { color: var(--sub); opacity: 1; }
+
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.5rem; }
+h1 { font-size: 1.15rem; }
+nav button { border: 0; border-radius: 0; background: none; color: var(--sub); }
+nav button[aria-current=page] { color: var(--text); font-weight: 600; box-shadow: inset 0 -3px var(--ink); }
+
+.choice { border: 0; margin: 0; padding: 0; }
+.choice legend, .field span { padding: 0; font-size: .875rem; color: var(--sub); }
+.choice-row { display: flex; margin-top: .25rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.choice label { flex: 1; position: relative; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.choice span { display: grid; place-items: center; min-height: 2.75rem; border-radius: 5px; white-space: nowrap; }
+.choice input:checked + span { background: var(--text); color: var(--bg); font-weight: 600; }
+.choice input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+.field { display: grid; gap: .25rem; }
+
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 6px; }
+.notice button { flex: none; }
+.empty { display: grid; gap: 1rem; color: var(--sub); }
+.hint { font-size: .875rem; color: var(--sub); }
+.login { max-width: 22rem; margin: 12vh auto 0; }
+
+.quiz { gap: 1rem; }
+.quiz-top { display: flex; align-items: center; justify-content: space-between; }
+.count { color: var(--sub); font-size: .875rem; font-variant-numeric: tabular-nums; }
+progress { appearance: none; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--text); }
+progress::-moz-progress-bar { background: var(--text); }
+.question { display: grid; align-items: center; min-height: 6.5rem; font-size: 1.75rem; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
+.answer { font-size: 1.2rem; }
+.feedback { min-height: 4.5rem; }
+.verdict { font-size: .875rem; font-weight: 600; }
+.correct { font-size: 1.35rem; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+.ng { color: var(--ink); }
+.ok { color: var(--ok); }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.quiz .primary { flex: 1; }
+
+.result h2 { font-size: 1.5rem; }
+.missed li, .rounds li { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.rounds { font-variant-numeric: tabular-nums; }
+.ink { color: var(--ink); }
+.missed .ink { text-align: right; }
+
+details { border-block: 1px solid var(--line); }
+summary { padding: .7rem 0; cursor: pointer; }
+details > :not(summary) { margin-bottom: .75rem; }
+.list-head { display: grid; gap: .75rem; }
+.items button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 .75rem;
+  width: 100%;
+  padding: .6rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.items [lang=en] { font-weight: 600; }
+.items .ink { grid-row: 2; }
+.items small { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--sub); }
+footer { display: flex; align-items: center; justify-content: space-between; color: var(--sub); font-size: .875rem; overflow-wrap: anywhere; }
+
+dialog { width: min(32rem, calc(100% - 2rem)); padding: 1.25rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+
+#toast {
+  position: fixed;
+  inset: auto 1rem calc(1rem + env(safe-area-inset-bottom));
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: .7rem 1rem;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .15s, visibility .15s;
+  pointer-events: none;
+}
+#toast.show { opacity: 1; visibility: visible; }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }

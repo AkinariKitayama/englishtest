@@ -1,0 +1,397 @@
+import * as store from "./store.js";
+import * as Q from "./quiz.js";
+
+const QUIZ_KEY = "englishtest.quiz";
+const KINDS = { word: "単語", idiom: "熟語" };
+const LANGS = { en: "英語", ja: "日本語" };
+const app = document.getElementById("app");
+
+let tab = "test";
+let quiz = null;
+let settings = { kind: "word", dir: "en-ja", limit: 0 };
+let addKind = "word";
+let filter = { kind: "all", text: "" };
+
+// ---- 部品 ----
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== "list") el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter((c) => c != null && c !== false));
+  return el;
+}
+
+let toastTimer;
+function toast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+}
+
+// 通信を伴う操作。二重送信を防ぎ、失敗したら知らせる。
+async function run(button, task) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await task();
+  } catch (e) {
+    console.error(e);
+    toast(e.code === "invalid_credentials"
+      ? "メールアドレスかパスワードが違います"
+      : "保存・通信に失敗しました。接続を確認してもう一度試してください");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function choice(label, options, value, onpick) {
+  const name = "c" + Math.random().toString(36).slice(2);
+  return h("fieldset", { className: "choice" },
+    h("legend", {}, label),
+    h("div", { className: "choice-row" }, options.map(([v, text]) =>
+      h("label", {},
+        h("input", { type: "radio", name, checked: v === value, onchange: () => onpick(v) }),
+        h("span", {}, text)))));
+}
+
+function textField(label, props) {
+  return h("label", { className: "field" }, h("span", {}, label),
+    h("input", { type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: false, ...props }));
+}
+
+function render() {
+  if (store.isCloud && !store.getUser()) return app.replaceChildren(loginView());
+  if (quiz) return renderQuiz();
+  app.replaceChildren(header(), tab === "test" ? testView() : bookView());
+}
+
+function header() {
+  const tabButton = (id, text) => h("button", {
+    type: "button", "aria-current": tab === id ? "page" : "false",
+    onclick: () => { tab = id; render(); },
+  }, text);
+  return h("header", {}, h("h1", {}, "英語テスト"),
+    h("nav", {}, tabButton("test", "テスト"), tabButton("book", "単語帳")));
+}
+
+// ---- ログイン ----
+
+function loginView() {
+  const email = textField("メールアドレス", { type: "email", autocomplete: "username", required: true });
+  const pass = textField("パスワード", { type: "password", autocomplete: "current-password", required: true });
+  const button = h("button", { className: "primary" }, "ログイン");
+  return h("form", {
+    className: "login",
+    onsubmit: (e) => {
+      e.preventDefault();
+      run(button, async () => {
+        await store.login(email.querySelector("input").value.trim(), pass.querySelector("input").value);
+        render();
+        await sync();
+      });
+    },
+  }, h("h1", {}, "英語テスト"), email, pass, button);
+}
+
+// ---- テストの設定 ----
+
+function testView() {
+  const pool = store.getItems().filter((x) => settings.kind === "all" || x.kind === settings.kind);
+  const set = (key) => (v) => { settings[key] = v; render(); };
+  const saved = loadQuiz();
+  return h("section", {},
+    saved && h("div", { className: "notice" },
+      h("p", {}, `${saved.round}周目の途中のテストがあります`),
+      h("button", { type: "button", onclick: () => { quiz = saved; render(); } }, "続きから")),
+    choice("範囲", [["word", "単語"], ["idiom", "熟語"], ["all", "両方"]], settings.kind, set("kind")),
+    choice("向き", [["en-ja", "英 → 日"], ["ja-en", "日 → 英"]], settings.dir, set("dir")),
+    choice("出題数", [[0, "全部"], [10, "10問"], [20, "20問"], [50, "50問"]], settings.limit, set("limit")),
+    pool.length
+      ? h("button", {
+          className: "primary", type: "button",
+          onclick: () => { quiz = Q.createQuiz(pool, settings); saveQuiz(); render(); },
+        }, `${Math.min(settings.limit || pool.length, pool.length)}問でテストを始める`)
+      : h("div", { className: "empty" },
+          h("p", {}, `${KINDS[settings.kind] ?? "単語"}がまだ登録されていません。`),
+          h("button", {
+            className: "primary", type: "button",
+            onclick: () => { tab = "book"; if (settings.kind !== "all") addKind = settings.kind; render(); },
+          }, `${KINDS[settings.kind] ?? "単語"}を追加する`)));
+}
+
+// ---- テスト ----
+
+function saveQuiz() {
+  if (quiz && quiz.phase !== "done") localStorage.setItem(QUIZ_KEY, JSON.stringify(quiz));
+  else localStorage.removeItem(QUIZ_KEY);
+}
+
+function loadQuiz() {
+  try {
+    return JSON.parse(localStorage.getItem(QUIZ_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function leaveQuiz() {
+  quiz = null;
+  render();
+}
+
+function renderQuiz() {
+  if (quiz.phase === "roundEnd" || quiz.phase === "done") return app.replaceChildren(resultView());
+
+  // スマホのキーボードが閉じないよう、入力欄は作り直さずに中身だけ更新する
+  const count = h("p", { className: "count" });
+  const bar = h("progress");
+  const question = h("p", { className: "question" });
+  const feedback = h("div", { className: "feedback", "aria-live": "polite" });
+  const input = h("input", {
+    type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off",
+    spellcheck: false, enterkeyhint: "go", className: "answer",
+  });
+  const submit = h("button", { className: "primary" });
+  const giveUp = h("button", { type: "button", onclick: () => { give(""); } }, "わからない");
+  const fix = h("button", { type: "button", onclick: () => { Q.markCorrect(quiz); step(); } }, "正解にする");
+  let answeredAt = 0;
+
+  function give(text) {
+    Q.answer(quiz, text);
+    answeredAt = Date.now();
+    step();
+  }
+
+  function step() {
+    saveQuiz();
+    if (quiz.phase !== "ask" && quiz.phase !== "feedback") return render();
+    update();
+    input.focus();
+  }
+
+  function update() {
+    const { question: q, answer, from, to } = Q.current(quiz);
+    const asking = quiz.phase === "ask";
+    count.textContent = `${quiz.round}周目　${quiz.pos + 1} / ${quiz.queue.length}`;
+    bar.max = quiz.queue.length;
+    bar.value = quiz.pos + (asking ? 0 : 1);
+    question.textContent = q;
+    question.lang = from;
+    input.lang = to;
+    input.placeholder = `${LANGS[to]}で入力`;
+    input.setAttribute("aria-label", `${LANGS[to]}で答える`);
+    if (asking) input.value = "";
+    else input.value = quiz.last.input;
+    submit.textContent = asking ? "答える" : "次へ";
+    giveUp.hidden = !asking;
+    fix.hidden = asking || quiz.last.ok || !quiz.last.input;
+    feedback.className = "feedback" + (asking ? "" : quiz.last.ok ? " ok" : " ng");
+    feedback.replaceChildren(...(asking ? [] : [
+      h("p", { className: "verdict" }, quiz.last.ok ? "正解" : "不正解"),
+      h("p", { className: "correct", lang: to }, answer),
+    ]));
+  }
+
+  const form = h("form", {
+    className: "quiz",
+    onsubmit: (e) => {
+      e.preventDefault();
+      if (quiz.phase === "ask") {
+        if (input.value.trim()) give(input.value);
+        else input.focus();
+      } else if (Date.now() - answeredAt > 250) { // Enterの連打で正解表示を飛ばさない
+        Q.next(quiz);
+        step();
+      }
+    },
+  },
+    h("div", { className: "quiz-top" }, count,
+      h("button", { type: "button", className: "plain", onclick: leaveQuiz }, "中断")),
+    bar, question, input, feedback,
+    h("div", { className: "actions" }, submit, giveUp, fix));
+
+  update();
+  app.replaceChildren(form);
+  input.focus();
+}
+
+function resultView() {
+  const done = quiz.phase === "done";
+  const { total, correct } = quiz.history.at(-1);
+  return h("section", { className: "result" },
+    h("h2", {}, done ? `${quiz.round}周で全問正解` : `${quiz.round}周目　${correct} / ${total} 正解`),
+    done
+      ? h("ol", { className: "rounds" }, quiz.history.map((r, i) =>
+          h("li", {}, h("span", {}, `${i + 1}周目`), h("span", {}, `${r.correct} / ${r.total}`))))
+      : [h("p", {}, "間違えた問題"),
+         h("ul", { className: "missed" }, quiz.missed.map((c) =>
+           h("li", {}, h("span", { lang: "en" }, c.en), h("span", { className: "ink" }, c.ja))))],
+    done
+      ? h("button", { className: "primary", type: "button", onclick: leaveQuiz }, "終わる")
+      : h("div", { className: "actions" },
+          h("button", {
+            className: "primary", type: "button",
+            onclick: () => { Q.startNextRound(quiz); saveQuiz(); render(); },
+          }, `${quiz.missed.length}問で${quiz.round + 1}周目へ`),
+          h("button", { type: "button", onclick: leaveQuiz }, "中断")));
+}
+
+// ---- 単語帳 ----
+
+// 1行に「英語, 日本語」。区切りはタブ・カンマ・=
+function parseLines(text) {
+  const entries = [];
+  const bad = [];
+  for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const m = line.match(/^([^\t]+)\t(.+)$/) || line.match(/^([^,，=＝]+)[,，=＝](.+)$/);
+    if (m && m[1].trim() && m[2].trim()) entries.push({ en: m[1].trim(), ja: m[2].trim() });
+    else bad.push(line);
+  }
+  return { entries, bad };
+}
+
+function bookView() {
+  const list = h("ul", { className: "items" });
+  const total = h("p", { className: "count" });
+
+  function drawList() {
+    const word = filter.text.trim().toLowerCase();
+    const shown = store.getItems().filter((x) =>
+      (filter.kind === "all" || x.kind === filter.kind) &&
+      (!word || x.en.toLowerCase().includes(word) || x.ja.toLowerCase().includes(word)));
+    total.textContent = `${shown.length}件`;
+    list.replaceChildren(...shown.map((x) => h("li", {},
+      h("button", { type: "button", onclick: () => openEditor(x), "aria-label": `${x.en}を編集` },
+        h("span", { lang: "en" }, x.en), h("span", { className: "ink" }, x.ja),
+        h("small", {}, KINDS[x.kind])))));
+  }
+
+  const en = textField("英語", { lang: "en", required: true, enterkeyhint: "next" });
+  const ja = textField("日本語", { lang: "ja", required: true, enterkeyhint: "done", placeholder: "複数の意味は「、」で区切る" });
+  const enInput = en.querySelector("input");
+  const jaInput = ja.querySelector("input");
+  const addButton = h("button", { className: "primary" }, "追加");
+  const kindChoice = () => choice("種類", Object.entries(KINDS), addKind, (v) => { addKind = v; });
+
+  const addForm = h("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      const entry = { kind: addKind, en: enInput.value.trim(), ja: jaInput.value.trim() };
+      if (!entry.en || !entry.ja) return;
+      enInput.focus(); // 続けて追加できるように英語の欄へ戻す
+      run(addButton, async () => {
+        const n = await store.add([entry]);
+        toast(n ? `「${entry.en}」を追加しました` : "すでに登録されています");
+        enInput.value = jaInput.value = "";
+        drawList();
+      });
+    },
+  }, kindChoice(), en, ja, addButton);
+
+  const area = h("textarea", {
+    rows: 6, autocapitalize: "off", spellcheck: false, "aria-label": "まとめて追加する内容",
+    placeholder: "achieve, 達成する\ntake care of ~, ～の世話をする",
+  });
+  const bulkButton = h("button", { type: "button", onclick: () => {
+    const { entries, bad } = parseLines(area.value);
+    if (!entries.length) return toast("「英語, 日本語」の形で1行に1つ入力してください");
+    run(bulkButton, async () => {
+      const n = await store.add(entries.map((x) => ({ ...x, kind: addKind })));
+      area.value = bad.join("\n");
+      toast(`${n}件追加しました` + (bad.length ? `。読み取れない${bad.length}行を残しています` : ""));
+      drawList();
+    });
+  } }, "まとめて追加");
+
+  const leftovers = store.localLeftovers();
+  const moveButton = h("button", { type: "button", onclick: () => run(moveButton, async () => {
+    const n = await store.moveLocalToCloud();
+    toast(`${n}件を同期しました`);
+    render();
+  }) }, "同期する");
+
+  drawList();
+  return h("section", {},
+    leftovers.length > 0 && h("div", { className: "notice" },
+      h("p", {}, `この端末だけに保存された${leftovers.length}件があります`), moveButton),
+    addForm,
+    h("details", {}, h("summary", {}, "まとめて追加"),
+      h("p", { className: "hint" }, "1行に1つ「英語, 日本語」。表計算からの貼り付けもできます。種類は上の選択が使われます。"),
+      area, bulkButton),
+    h("div", { className: "list-head" },
+      choice("表示", [["all", "すべて"], ...Object.entries(KINDS)], filter.kind, (v) => { filter.kind = v; drawList(); }),
+      h("input", { type: "search", placeholder: "検索", "aria-label": "単語帳を検索", value: filter.text,
+        oninput: (e) => { filter.text = e.target.value; drawList(); } }),
+      total),
+    list,
+    h("footer", {}, store.isCloud
+      ? [h("span", {}, store.getUser().email),
+         h("button", { type: "button", className: "plain", onclick: (e) => run(e.currentTarget, async () => { await store.logout(); render(); }) }, "ログアウト")]
+      : h("span", {}, "同期は未設定です。単語はこの端末だけに保存されます。")));
+}
+
+function openEditor(item) {
+  let kind = item.kind;
+  const en = textField("英語", { lang: "en", required: true, value: item.en });
+  const ja = textField("日本語", { lang: "ja", required: true, value: item.ja });
+  const save = h("button", { className: "primary" }, "保存");
+  const del = h("button", { type: "button", className: "danger", onclick: () => {
+    if (!confirm(`「${item.en}」を削除しますか？`)) return;
+    run(del, async () => {
+      await store.remove(item.id);
+      dialog.close();
+      toast("削除しました");
+    });
+  } }, "削除");
+  const dialog = h("dialog", { "aria-label": "編集", onclose: () => { dialog.remove(); render(); } },
+    h("form", {
+      onsubmit: (e) => {
+        e.preventDefault();
+        const next = { kind, en: en.querySelector("input").value.trim(), ja: ja.querySelector("input").value.trim() };
+        if (!next.en || !next.ja) return;
+        run(save, async () => {
+          await store.update(item.id, next);
+          dialog.close();
+          toast("保存しました");
+        });
+      },
+    }, choice("種類", Object.entries(KINDS), kind, (v) => { kind = v; }), en, ja,
+      h("div", { className: "actions" }, save,
+        h("button", { type: "button", onclick: () => dialog.close() }, "やめる"), del)));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// ---- 起動と同期 ----
+
+async function sync() {
+  const before = JSON.stringify(store.getItems());
+  try {
+    await store.refresh();
+  } catch (e) {
+    console.error(e);
+    return toast("同期できませんでした。前回の内容を表示しています");
+  }
+  // テスト中・入力中・編集中の画面は作り直さない
+  const typing = [...app.querySelectorAll("input[type=text], textarea")].some((i) => i.value);
+  if (!quiz && !typing && !document.querySelector("dialog") && before !== JSON.stringify(store.getItems())) render();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") sync();
+});
+
+try {
+  await store.init();
+  render();
+  await sync();
+} catch (e) {
+  console.error(e);
+  app.replaceChildren(h("p", { className: "empty" }, "読み込めませんでした。接続を確認して、ページを開き直してください。"));
+}
