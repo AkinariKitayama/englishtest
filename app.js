@@ -3,13 +3,14 @@ import * as Q from "./quiz.js";
 import * as fx from "./effects.js";
 
 const QUIZ_KEY = "englishtest.quiz";
+const SETTINGS_KEY = "englishtest.settings";
 const KINDS = { word: "単語", idiom: "熟語" };
 const LANGS = { en: "英語", ja: "日本語" };
 const app = document.getElementById("app");
 
 let tab = "test";
 let quiz = null;
-let settings = { kind: "word", dir: "en-ja", limit: 0 };
+let settings = { kind: "word", dir: "en-ja", limit: 0, custom: 15, ...loadJSON(SETTINGS_KEY) };
 let addKind = "word";
 let filter = { kind: "all", text: "" };
 
@@ -104,7 +105,19 @@ function loginView() {
 
 function testView() {
   const pool = store.getItems().filter((x) => settings.kind === "all" || x.kind === settings.kind);
-  const set = (key) => (v) => { settings[key] = v; render(); };
+  const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  const set = (key) => (v) => { settings[key] = v; save(); render(); };
+  const isCustom = settings.limit === "custom";
+  const count = () => Math.min((isCustom ? settings.custom : settings.limit) || pool.length, pool.length);
+  const start = h("button", {
+    className: "primary", type: "button",
+    onclick: () => { quiz = Q.createQuiz(pool, { dir: settings.dir, limit: count() }); saveQuiz(); render(); },
+  });
+  const drawStart = () => {
+    start.disabled = isCustom && !settings.custom;
+    start.textContent = start.disabled ? "問題数を入力してください" : `${count()}問でテストを始める`;
+  };
+  drawStart();
   const saved = loadQuiz();
   return h("section", {},
     saved && h("div", { className: "notice" },
@@ -112,12 +125,18 @@ function testView() {
       h("button", { type: "button", onclick: () => { quiz = saved; render(); } }, "続きから")),
     choice("範囲", [["word", "単語"], ["idiom", "熟語"], ["all", "両方"]], settings.kind, set("kind")),
     choice("向き", [["en-ja", "英 → 日"], ["ja-en", "日 → 英"]], settings.dir, set("dir")),
-    choice("出題数", [[0, "全部"], [10, "10問"], [20, "20問"], [50, "50問"]], settings.limit, set("limit")),
+    choice("出題数", [[0, "全部"], [10, "10問"], [20, "20問"], [50, "50問"], ["custom", "指定"]], settings.limit, set("limit")),
+    isCustom && textField(`問題数（登録済み ${pool.length}問）`, {
+      inputMode: "numeric", maxLength: 4, value: settings.custom || "",
+      onfocus: (e) => e.target.select(),
+      oninput: (e) => {
+        settings.custom = parseInt(e.target.value.normalize("NFKC").replace(/\D/g, ""), 10) || 0;
+        save();
+        drawStart();
+      },
+    }),
     pool.length
-      ? h("button", {
-          className: "primary", type: "button",
-          onclick: () => { quiz = Q.createQuiz(pool, settings); saveQuiz(); render(); },
-        }, `${Math.min(settings.limit || pool.length, pool.length)}問でテストを始める`)
+      ? start
       : h("div", { className: "empty" },
           h("p", {}, `${KINDS[settings.kind] ?? "単語"}がまだ登録されていません。`),
           h("button", {
@@ -133,13 +152,15 @@ function saveQuiz() {
   else localStorage.removeItem(QUIZ_KEY);
 }
 
-function loadQuiz() {
+function loadJSON(key) {
   try {
-    return JSON.parse(localStorage.getItem(QUIZ_KEY));
+    return JSON.parse(localStorage.getItem(key));
   } catch {
     return null;
   }
 }
+
+const loadQuiz = () => loadJSON(QUIZ_KEY);
 
 function leaveQuiz() {
   quiz = null;
