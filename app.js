@@ -202,17 +202,63 @@ function renderQuiz() {
     else fields.at(quiz.phase === "ask" ? 0 : -1).focus();
   };
 
+  // 選択と並べかえ。入力欄と同じように value / focus / classList で扱えるようにする
+  function picker({ type, choices }) {
+    let picked = []; // 選んだ語句の番号
+    let text = "";
+    const slot = h("span", { className: `slot ${type}`, "aria-live": "polite" });
+    const items = choices.map((label, i) => h("button", { type: "button", onclick: () => pick(i) }, label));
+    const buttons = h("div", { className: "picks", lang: "en" }, items);
+
+    function pick(i) {
+      if (quiz.phase !== "ask") return;
+      if (type === "choice") picked = [i];
+      else picked = picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i];
+      text = picked.map((x) => choices[x]).join(" ");
+      draw();
+      if (type === "choice" || picked.length === choices.length) submit.focus();
+    }
+
+    function draw() {
+      const editable = type === "order" && quiz.phase === "ask" && picked.length;
+      slot.replaceChildren(...(editable
+        ? picked.map((i) => h("button", { type: "button", "aria-label": `${choices[i]}を戻す`, onclick: () => pick(i) }, choices[i]))
+        : [text || "\u00a0"]));
+      items.forEach((b, i) => {
+        b.setAttribute("aria-pressed", String(picked.includes(i)));
+        b.classList.toggle("used", type === "order" && picked.includes(i));
+      });
+      buttons.hidden = quiz.phase !== "ask";
+    }
+
+    const field = {
+      get value() { return text; },
+      set value(v) { text = v; picked = []; draw(); },
+      classList: slot.classList,
+      focus: () => (quiz.phase === "ask" ? document.activeElement?.blur() : submit.focus()),
+    };
+    return { field, slot, buttons };
+  }
+
   // 教科書と同じく、英文の途中に ( ) の入力欄を並べる
   function buildCloze(parts) {
     fields = [];
     const total = (parts.length - 1) / 2;
+    const picks = [];
     const sentence = parts.map((part, i) => {
       if (i % 2 === 0) return part;
       const n = fields.length;
+      const blank = Q.parseBlank(part);
+      if (blank.type !== "input") {
+        const { field, slot, buttons } = picker(blank);
+        fields.push(field);
+        picks.push(buttons);
+        return blank.type === "order" ? slot : h("span", { className: "paren" }, "(", slot, ")");
+      }
       const goNext = () => fields[n + 1].focus();
       const isLast = n === total - 1;
       const field = newInput({
-        className: "blank", lang: "en", enterkeyhint: isLast ? "go" : "next",
+        className: /\S \w/.test(part) ? "blank wide" : "blank", lang: "en", enterkeyhint: isLast ? "go" : "next",
         "aria-label": `空欄${n + 1}（全${total}か所）`,
         onkeydown: (e) => {
           if (e.key === "Enter" && !e.isComposing && !isLast && quiz.phase === "ask") {
@@ -229,7 +275,7 @@ function renderQuiz() {
       fields.push(field);
       return h("span", { className: "paren" }, "(", field, ")");
     });
-    area.replaceChildren(h("p", { className: "sentence", lang: "en" }, sentence));
+    area.replaceChildren(h("p", { className: "sentence", lang: "en" }, sentence), ...picks);
   }
 
   function showCard(card) {
@@ -287,13 +333,14 @@ function renderQuiz() {
     });
     submit.textContent = asking ? "答える" : "次へ";
     stage.querySelector(".mark")?.remove();
-    fix.hidden = asking || quiz.last.ok || !given.join("");
+    fix.hidden = asking || quiz.last.ok || !given.join("") ||
+      (card.cloze && card.parts.every((t, i) => i % 2 === 0 || Q.parseBlank(t).type !== "input"));
     feedback.className = "feedback" + (asking ? "" : quiz.last.ok ? " ok" : quiz.last.selfCheck ? " check" : " ng");
     feedback.replaceChildren(...(asking ? [] : [
       h("p", { className: "verdict" }, checking ? "模範訳と見比べて採点" : quiz.last.ok ? "正解" : "不正解",
         quiz.last.ok && quiz.streak > 1 && h("span", { className: "streak" }, `${quiz.streak}問連続`)),
       h("p", { className: card.cloze || card.translation ? "correct long" : "correct", lang: to },
-        card.cloze ? card.parts.map((t, i) => (i % 2 ? h("u", {}, t) : t)) : answer),
+        card.cloze ? card.parts.map((t, i) => (i % 2 ? h("u", {}, Q.parseBlank(t).answer) : t)) : answer),
       ...(card.translation && given[0] ? [h("p", { className: "mine" }, `あなたの訳: ${given[0]}`)] : []),
       ...(card.note ? [h("p", { className: "note" }, card.note)] : []),
     ]));
@@ -382,7 +429,7 @@ function bookView() {
     total.textContent = `${shown.length}件`;
     list.replaceChildren(...shown.map((x) => h("li", {},
       h("button", { type: "button", onclick: () => openEditor(x), "aria-label": `${Q.plainEn(x)}を編集` },
-        h("span", { lang: "en" }, Q.isCloze(x) ? Q.splitBlanks(x.en).map((t, i) => (i % 2 ? h("u", {}, t) : t)) : x.en), h("span", { className: "ink" }, x.ja),
+        h("span", { lang: "en" }, Q.isCloze(x) ? Q.splitBlanks(x.en).map((t, i) => (i % 2 ? h("u", {}, Q.parseBlank(t).answer) : t)) : x.en), h("span", { className: "ink" }, x.ja),
         h("small", {}, KINDS[x.kind])))));
   }
 
@@ -443,6 +490,7 @@ function bookView() {
     h("details", {}, h("summary", {}, "まとめて追加"),
       h("p", { className: "hint" }, "1行に1つ「英語, 日本語」。表計算からの貼り付けもできます。種類は上の選択が使われます。"),
       h("p", { className: "hint" }, "穴埋めは「[ ]つきの英文 | 日本語文 | 解説」、和訳は「英文 | 訳 | 解説」。自動で熟語に入ります。"),
+      h("p", { className: "hint" }, "選択は [*正解 / ほかの選択肢]、並べかえは [語句 > 語句 > 語句] と正しい順に書きます。"),
       area, bulkButton),
     h("div", { className: "list-head" },
       choice("表示", [["all", "すべて"], ...Object.entries(KINDS)], filter.kind, (v) => { filter.kind = v; drawList(); }),

@@ -35,6 +35,8 @@ http://localhost:8000 を開く。テストは `node --test tests.mjs`。
 Please [turn] [off] the light. | 電気を消してください。 | turn off A ／ Aを消す
 ```
 
+選択問題は `[*late / lately]` のように正解に `*` を付け、並べかえは `[may > go out > and > play]` のように正しい順に `>` で区切る。入力の空欄で `/` を使うと、どちらを答えても正解になる。
+
 `[ ]` のない英文（4語以上で `.` `?` `!` で終わる）は和訳問題になり、模範訳と見比べて自分で採点する。
 
 ## 公開（GitHub Pages）

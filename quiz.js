@@ -8,10 +8,28 @@ const BLANK = /[\[［]([^\]］]+)[\]］]/;
 export const splitBlanks = (en) => en.split(BLANK).map((t, i) => (i % 2 ? t.trim() : t));
 export const hasBlanks = (en) => BLANK.test(en);
 export const isCloze = (item) => item.kind === "idiom" && hasBlanks(item.en);
+// 空欄の種類。[word] は入力、[*late / lately] は選択(*が正解)、[a > b > c] は並べかえ(正しい順に書く)
+export function parseBlank(text) {
+  if (text.includes(">")) {
+    const order = text.split(">").map((t) => t.trim()).filter(Boolean);
+    // 教科書と同じくアルファベット順に並べて見せる
+    return { type: "order", choices: [...order].sort((a, b) => a.localeCompare(b, "en")), answer: order.join(" ") };
+  }
+  const options = text.split("/").map((t) => t.trim());
+  const right = options.find((t) => t.startsWith("*"));
+  if (right) return { type: "choice", choices: options.map((t) => t.replace(/^\*\s*/, "")), answer: right.slice(1).trim() };
+  return { type: "input", answer: text };
+}
+
+const checkBlank = (given, text) => {
+  const { type, answer } = parseBlank(text);
+  return type === "input" ? isCorrect(given, answer, "en") : given === answer;
+};
+
 // 空欄のない英文(4語以上で . ? ! で終わる)は和訳問題になる
 export const isSentence = (en) => !hasBlanks(en) && /[.?!]["'”’]?$/.test(en.trim()) && en.trim().split(/\s+/).length >= 4;
 export const isTranslation = (item) => item.kind === "idiom" && isSentence(item.en);
-export const plainEn = (item) => (isCloze(item) ? splitBlanks(item.en).join("") : item.en);
+export const plainEn = (item) => (isCloze(item) ? splitBlanks(item.en).map((t, i) => (i % 2 ? parseBlank(t).answer : t)).join("") : item.en);
 
 export function shuffle(list) {
   const a = [...list];
@@ -48,7 +66,7 @@ export function answer(quiz, input) {
   const { cloze, translation, parts, answer: correct, to } = current(quiz);
   const given = [input].flat().map((t) => t.trim());
   const results = cloze
-    ? parts.filter((_, i) => i % 2).map((word, i) => isCorrect(given[i] ?? "", word, "en"))
+    ? parts.filter((_, i) => i % 2).map((word, i) => checkBlank(given[i] ?? "", word))
     : [!translation && isCorrect(given[0], correct, to)];
   const ok = results.every(Boolean);
   if (!ok) quiz.missed.push(quiz.queue[quiz.pos]);
