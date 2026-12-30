@@ -8,7 +8,8 @@ const BLANK = /[\[［]([^\]］]+)[\]］]/;
 export const splitBlanks = (en) => en.split(BLANK).map((t, i) => (i % 2 ? t.trim() : t));
 export const hasBlanks = (en) => BLANK.test(en);
 export const isCloze = (item) => item.kind === "idiom" && hasBlanks(item.en);
-// 空欄の種類。[word] は入力、[*late / lately] は選択(*が正解)、[a > b > c] は並べかえ(正しい順に書く)
+// 空欄の種類。[word] は語句の手がかりなし、[*late / lately] は選択肢つき(*が正解)、
+// [a > b > c] は並べかえ(正しい順に書く)。どれも答えは入力する
 export function parseBlank(text) {
   if (text.includes(">")) {
     const order = text.split(">").map((t) => t.trim()).filter(Boolean);
@@ -21,10 +22,7 @@ export function parseBlank(text) {
   return { type: "input", answer: text };
 }
 
-const checkBlank = (given, text) => {
-  const { type, answer } = parseBlank(text);
-  return type === "input" ? isCorrect(given, answer, "en") : given === answer;
-};
+const checkBlank = (given, text) => isCorrect(given, parseBlank(text).answer, "en");
 
 // 空欄のない英文(4語以上で . ? ! で終わる)は和訳問題になる
 export const isSentence = (en) => !hasBlanks(en) && /[.?!]["'”’]?$/.test(en.trim()) && en.trim().split(/\s+/).length >= 4;

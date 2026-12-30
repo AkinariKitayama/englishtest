@@ -177,8 +177,8 @@ function renderQuiz() {
   const question = h("p", { className: "question" });
   const stage = h("div", { className: "stage" }, question);
   const feedback = h("div", { className: "feedback", "aria-live": "polite" });
-  const newInput = (props) => h("input", {
-    type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off",
+  const newInput = (props, multiline) => h(multiline ? "textarea" : "input", {
+    ...(multiline ? { rows: 2 } : { type: "text" }), autocomplete: "off", autocapitalize: "off", autocorrect: "off",
     spellcheck: false, enterkeyhint: "go", ...props,
   });
   const single = newInput({ className: "answer" });
@@ -202,80 +202,46 @@ function renderQuiz() {
     else fields.at(quiz.phase === "ask" ? 0 : -1).focus();
   };
 
-  // 選択と並べかえ。入力欄と同じように value / focus / classList で扱えるようにする
-  function picker({ type, choices }) {
-    let picked = []; // 選んだ語句の番号
-    let text = "";
-    const slot = h("span", { className: `slot ${type}`, "aria-live": "polite" });
-    const items = choices.map((label, i) => h("button", { type: "button", onclick: () => pick(i) }, label));
-    const buttons = h("div", { className: "picks", lang: "en" }, items);
-
-    function pick(i) {
-      if (quiz.phase !== "ask") return;
-      if (type === "choice") picked = [i];
-      else picked = picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i];
-      text = picked.map((x) => choices[x]).join(" ");
-      draw();
-      if (type === "choice" || picked.length === choices.length) submit.focus();
-    }
-
-    function draw() {
-      const editable = type === "order" && quiz.phase === "ask" && picked.length;
-      slot.replaceChildren(...(editable
-        ? picked.map((i) => h("button", { type: "button", "aria-label": `${choices[i]}を戻す`, onclick: () => pick(i) }, choices[i]))
-        : [text || "\u00a0"]));
-      items.forEach((b, i) => {
-        b.setAttribute("aria-pressed", String(picked.includes(i)));
-        b.classList.toggle("used", type === "order" && picked.includes(i));
-      });
-      buttons.hidden = quiz.phase !== "ask";
-    }
-
-    const field = {
-      get value() { return text; },
-      set value(v) { text = v; picked = []; draw(); },
-      classList: slot.classList,
-      focus: () => (quiz.phase === "ask" ? document.activeElement?.blur() : submit.focus()),
-    };
-    return { field, slot, buttons };
-  }
-
   // 教科書と同じく、英文の途中に ( ) の入力欄を並べる
   function buildCloze(parts) {
     fields = [];
     const total = (parts.length - 1) / 2;
-    const picks = [];
+    const hints = [];
     const sentence = parts.map((part, i) => {
       if (i % 2 === 0) return part;
       const n = fields.length;
       const blank = Q.parseBlank(part);
-      if (blank.type !== "input") {
-        const { field, slot, buttons } = picker(blank);
-        fields.push(field);
-        picks.push(buttons);
-        return blank.type === "order" ? slot : h("span", { className: "paren" }, "(", slot, ")");
+      if (blank.choices) {
+        hints.push(h("p", { className: "choices" },
+          h("span", { className: "hint" }, blank.type === "order" ? "並べかえる語句" : "選択肢"),
+          h("span", { lang: "en" }, blank.choices.join(" / "))));
       }
+      const long = blank.type === "order" || (blank.type === "input" && /\S \w/.test(part));
       const goNext = () => fields[n + 1].focus();
       const isLast = n === total - 1;
       const field = newInput({
-        className: /\S \w/.test(part) ? "blank wide" : "blank", lang: "en", enterkeyhint: isLast ? "go" : "next",
+        className: long ? "blank wide" : "blank", ...(blank.type === "order" && { rows: 3 }), lang: "en", enterkeyhint: isLast ? "go" : "next",
         "aria-label": `空欄${n + 1}（全${total}か所）`,
         onkeydown: (e) => {
-          if (e.key === "Enter" && !e.isComposing && !isLast && quiz.phase === "ask") {
+          if (e.key !== "Enter" || e.isComposing) return;
+          if (!isLast && quiz.phase === "ask") {
             e.preventDefault();
             goNext();
+          } else if (long) { // 折り返す欄でも、Enterは改行ではなく送信にする
+            e.preventDefault();
+            form.requestSubmit();
           }
         },
         oninput: () => { // スペースでも次の空欄へ進む
-          if (quiz.phase !== "ask" || part.includes(" ") || !/\S\s$/.test(field.value)) return;
+          if (quiz.phase !== "ask" || long || blank.answer.includes(" ") || !/\S\s$/.test(field.value)) return;
           field.value = field.value.trim();
           if (!isLast) goNext();
         },
-      });
+      }, long);
       fields.push(field);
       return h("span", { className: "paren" }, "(", field, ")");
     });
-    area.replaceChildren(h("p", { className: "sentence", lang: "en" }, sentence), ...picks);
+    area.replaceChildren(h("p", { className: "sentence", lang: "en" }, sentence), ...hints);
   }
 
   function showCard(card) {
@@ -333,8 +299,7 @@ function renderQuiz() {
     });
     submit.textContent = asking ? "答える" : "次へ";
     stage.querySelector(".mark")?.remove();
-    fix.hidden = asking || quiz.last.ok || !given.join("") ||
-      (card.cloze && card.parts.every((t, i) => i % 2 === 0 || Q.parseBlank(t).type !== "input"));
+    fix.hidden = asking || quiz.last.ok || !given.join("");
     feedback.className = "feedback" + (asking ? "" : quiz.last.ok ? " ok" : quiz.last.selfCheck ? " check" : " ng");
     feedback.replaceChildren(...(asking ? [] : [
       h("p", { className: "verdict" }, checking ? "模範訳と見比べて採点" : quiz.last.ok ? "正解" : "不正解",

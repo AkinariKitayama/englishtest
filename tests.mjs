@@ -110,12 +110,12 @@ test("選択と並べかえ", () => {
   };
   const choice = "my [*late / lately] husband";
   assert.deepEqual(Q.parseBlank("*late / lately"), { type: "choice", choices: ["late", "lately"], answer: "late" });
-  assert.ok(run(choice, "late"));
+  assert.ok(run(choice, "Late "));
   assert.ok(!run(choice, "lately"));
   assert.ok(!run(choice, ""));
   const order = "Write [your > name > at > the > top > of > the > sheet].";
   assert.deepEqual(Q.parseBlank("your > name > at > the > top > of > the > sheet").choices, ["at", "name", "of", "sheet", "the", "the", "top", "your"]);
-  assert.ok(run(order, "your name at the top of the sheet"));
+  assert.ok(run(order, "Your name at the  top of the sheet."));
   assert.ok(!run(order, "your name at the top of the"));
   assert.equal(Q.plainEn({ kind: "idiom", en: order }), "Write your name at the top of the sheet.");
   assert.ok(run("There were no [rooms available / vacancies].", "vacancies"));

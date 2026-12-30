@@ -109,16 +109,10 @@ progress::-moz-progress-bar { background: var(--text); }
 .question.long { font-size: 1.25rem; line-height: 1.6; }
 .sentence { font-size: 1.15rem; line-height: 3.1rem; }
 .paren { white-space: nowrap; }
-.sentence input.blank { width: 8rem; padding: .25rem; margin: 0 .2rem; text-align: center; line-height: 1.5; }
-.sentence input.blank-ng { border-color: var(--ink); color: var(--ink); text-decoration: line-through; }
-.sentence input.blank.wide { width: calc(100% - 2rem); max-width: 22rem; text-align: left; padding-inline: .6rem; }
-.slot { display: inline-block; min-width: 6rem; border-bottom: 2px solid var(--line); text-align: center; line-height: 1.9; font-weight: 600; }
-.slot.order { display: block; min-height: 3.25rem; margin: .25rem 0; text-align: left; white-space: normal; }
-.slot.blank-ng { color: var(--ink); text-decoration: line-through; }
-.slot button { margin: .15rem .3rem .15rem 0; padding: 0 .7rem; line-height: 1.5; font-weight: 400; }
-.picks { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
-.picks button[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--bg); }
-.picks .used { visibility: hidden; }
+.sentence .blank { width: 8rem; padding: .25rem; margin: 0 .2rem; text-align: center; line-height: 1.5; }
+.sentence .blank-ng { border-color: var(--ink); color: var(--ink); text-decoration: line-through; }
+.sentence .blank.wide { width: calc(100% - 2rem); max-width: 22rem; text-align: left; padding-inline: .6rem; resize: none; vertical-align: middle; }
+.choices { display: grid; margin-top: .75rem; line-height: 1.7; overflow-wrap: anywhere; }
 u { text-decoration-thickness: 2px; text-underline-offset: .25em; }
 .check .correct { color: var(--text); }
 .mine { margin-top: .5rem; color: var(--sub); overflow-wrap: anywhere; }
