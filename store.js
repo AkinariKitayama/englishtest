@@ -1,4 +1,5 @@
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+import { englishKey } from "./quiz.js";
 
 const SDK = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm";
 const LOCAL_KEY = "englishtest.items";
@@ -78,24 +79,31 @@ export async function refresh() {
   setItems(all);
 }
 
-const same = (a, b) => a.kind === b.kind && a.en === b.en && a.ja === b.ja;
+export const findSame = (en) => items.find((x) => englishKey(x.en) === englishKey(en));
 
-// 登録済みのものは飛ばし、実際に追加した件数を返す
+// 同じ英語が登録済みのもの(entriesの中での重複も含む)は弾き、追加した件数と弾いたものを返す
 export async function add(entries) {
+  await refresh(); // ほかの端末で追加された分とも比べる
+  const seen = new Set(items.map((x) => englishKey(x.en)));
   const fresh = [];
+  const skipped = [];
   for (const e of entries) {
-    if (![...items, ...fresh].some((x) => same(x, e))) {
-      fresh.push({
-        id: newId(), kind: e.kind, en: e.en, ja: e.ja, created_at: new Date().toISOString(),
-        ...(e.note && { note: e.note }),
-      });
+    const key = englishKey(e.en);
+    if (seen.has(key)) {
+      skipped.push(e);
+      continue;
     }
+    seen.add(key);
+    fresh.push({
+      id: newId(), kind: e.kind, en: e.en, ja: e.ja, created_at: new Date().toISOString(),
+      ...(e.note && { note: e.note }),
+    });
   }
   if (fresh.length) {
     if (isCloud) check(await client.from("items").insert(fresh));
     setItems([...fresh, ...items]);
   }
-  return fresh.length;
+  return { added: fresh.length, skipped };
 }
 
 export async function update(id, { kind, en, ja, note }) {
@@ -114,7 +122,7 @@ export async function remove(id) {
 export const localLeftovers = () => (isCloud ? read(LOCAL_KEY) : []);
 
 export async function moveLocalToCloud() {
-  const count = await add(localLeftovers());
+  const { added } = await add(localLeftovers());
   localStorage.removeItem(LOCAL_KEY);
-  return count;
+  return added;
 }

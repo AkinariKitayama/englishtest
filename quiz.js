@@ -29,6 +29,12 @@ export const isSentence = (en) => !hasBlanks(en) && /[.?!]["'”’]?$/.test(en.
 export const isTranslation = (item) => item.kind === "idiom" && isSentence(item.en);
 export const plainEn = (item) => (isCloze(item) ? splitBlanks(item.en).map((t, i) => (i % 2 ? parseBlank(t).answer : t)).join("") : item.en);
 
+// 同じ英語かどうかを比べるためのキー。種類・訳・空欄の位置・大文字小文字・記号の違いは無視する
+export const englishKey = (en) =>
+  splitBlanks(en).map((t, i) => (i % 2 ? parseBlank(t).answer : t)).join("")
+    .normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'")
+    .replace(/[~〜～…]|[.,!?"“”]/g, " ").replace(/\s+/g, " ").trim();
+
 export function shuffle(list) {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) {

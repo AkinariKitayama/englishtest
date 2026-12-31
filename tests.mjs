@@ -120,3 +120,13 @@ test("選択と並べかえ", () => {
   assert.equal(Q.plainEn({ kind: "idiom", en: order }), "Write your name at the top of the sheet.");
   assert.ok(run("There were no [rooms available / vacancies].", "vacancies"));
 });
+
+test("同じ英語かどうかの比較", () => {
+  const same = (a, b) => Q.englishKey(a) === Q.englishKey(b);
+  assert.ok(same("Apple ", "ａｐｐｌｅ"));
+  assert.ok(same("look forward to ~", "look forward to"));
+  assert.ok(same("Please [fill] [out] this form.", "Please fill [out] this form"));
+  assert.ok(same("my [*late / lately] husband", "my late husband"));
+  assert.ok(!same("late", "lately"));
+  assert.ok(!same("economic", "economical"));
+});

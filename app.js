@@ -417,8 +417,12 @@ function bookView() {
       if (!entry.en || !entry.ja) return;
       enInput.focus(); // 続けて追加できるように英語の欄へ戻す
       run(addButton, async () => {
-        const n = await store.add([entry]);
-        toast(n ? `「${entry.en}」を追加しました` : "すでに登録されています");
+        const { added } = await store.add([entry]);
+        if (!added) {
+          const old = store.findSame(entry.en);
+          return toast(`登録済みです: ${Q.plainEn(old)}（${old.ja}）`);
+        }
+        toast(`「${entry.en}」を追加しました`);
         enInput.value = jaInput.value = noteInput.value = "";
         drawList();
       });
@@ -433,9 +437,9 @@ function bookView() {
     const { entries, bad } = parseLines(area.value);
     if (!entries.length) return toast("「英語, 日本語」の形で1行に1つ入力してください");
     run(bulkButton, async () => {
-      const n = await store.add(entries.map((x) => ({ kind: addKind, ...x })));
+      const { added, skipped } = await store.add(entries.map((x) => ({ kind: addKind, ...x })));
       area.value = bad.join("\n");
-      toast(`${n}件追加しました` + (bad.length ? `。読み取れない${bad.length}行を残しています` : ""));
+      toast(`${added}件追加しました` + (skipped.length ? `。登録済みの${skipped.length}件は飛ばしました` : "") + (bad.length ? `。読み取れない${bad.length}行を残しています` : ""));
       drawList();
     });
   } }, "まとめて追加");
